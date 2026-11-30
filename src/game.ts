@@ -24,6 +24,8 @@ interface Player {
 }
 
 type Turn = { type: 'turn'; seat: Seat; drawn?: Tile; rinshan?: boolean; skippedTsumo?: boolean; forbidden?: number[] };
+export type GameEvent = { type: 'discard' | 'chi' | 'pon' | 'kan' | 'riichi' | 'ron' | 'tsumo'; seat: Seat };
+
 type Claim = {
   type: 'claim';
   from: Seat;
@@ -258,12 +260,13 @@ function kanDraw(game: Game, seat: Seat, immediate: boolean) {
   draw(game, seat, true);
 }
 
-function playTurn(game: Game, phase: Turn, action: Action) {
+function playTurn(game: Game, phase: Turn, action: Action, events: GameEvent[]) {
   const { seat, drawn } = phase;
   const player = game.players[seat];
   switch (action.type) {
     case 'tsumo':
       settleWins(game, [{ seat, win: winFor(game, seat, drawn!, true)!, ura: player.riichi ? uraOf(game) : [] }]);
+      events.push({ type: 'tsumo', seat });
       break;
     case 'pass':
       phase.skippedTsumo = true;
@@ -275,6 +278,7 @@ function playTurn(game: Game, phase: Turn, action: Action) {
       player.hand = remove(player.hand, action.tiles);
       player.melds.push({ type: 'ankan', tiles: action.tiles });
       kanDraw(game, seat, true);
+      events.push({ type: 'kan', seat });
       break;
     case 'kakan':
       revealDelayed(game);
@@ -289,12 +293,13 @@ function playTurn(game: Game, phase: Turn, action: Action) {
       revealDelayed(game);
       const riichi = action.type === 'riichi' ? (player.draws === 1 && !game.interrupted ? 2 : 1) : undefined;
       beginClaim(game, seat, action.tile, 'discard', riichi, !game.wall.length && !phase.rinshan);
+      events.push({ type: 'discard', seat });
       break;
     }
   }
 }
 
-function playResponse(game: Game, phase: Claim, seat: Seat, action: Action) {
+function playResponse(game: Game, phase: Claim, seat: Seat, action: Action, events: GameEvent[]) {
   const player = game.players[seat];
   if (action.type !== 'ron' && waits(player.hand, player.melds).includes(kind(phase.tile))) {
     if (player.riichi) player.riichiFuriten = true;
@@ -311,6 +316,7 @@ function playResponse(game: Game, phase: Claim, seat: Seat, action: Action) {
   if (winners.length) {
     settleWins(game, winners.map(other => ({ seat: other, from: phase.from, win: winFor(game, other, phase.tile, false)!,
       ura: game.players[other].riichi ? uraOf(game) : [] })));
+    for (const winner of winners) events.push({ type: 'ron', seat: winner });
     return;
   }
   const from = game.players[phase.from];
@@ -320,6 +326,7 @@ function playResponse(game: Game, phase: Claim, seat: Seat, action: Action) {
     meld.type = 'kakan';
     from.hand = remove(from.hand, [phase.tile]);
     kanDraw(game, phase.from, false);
+    events.push({ type: 'kan', seat: phase.from });
     return;
   }
   if (phase.riichi) {
@@ -328,6 +335,7 @@ function playResponse(game: Game, phase: Claim, seat: Seat, action: Action) {
     from.riichi = phase.riichi;
     from.ippatsu = true;
     from.river.at(-1)!.riichi = true;
+    events.push({ type: 'riichi', seat: phase.from });
   }
   if (game.players.every(item => item.riichi)) {
     abort(game, '四家立直');
@@ -343,6 +351,7 @@ function playResponse(game: Game, phase: Claim, seat: Seat, action: Action) {
     const call = phase.responses[caller]!;
     if (call.type === 'chi' || call.type === 'pon' || call.type === 'kan') {
       callDiscard(game, phase, caller, call.type, call.tiles);
+      events.push({ type: call.type, seat: caller });
     }
     return;
   }
@@ -458,7 +467,7 @@ function abort(game: Game, label: string) {
 }
 
 export function advance(game: Game, persist: (state: Game) => void, requested?: Action,
-  cpuPacing?: 'pause' | 'step'): Game {
+  cpuPacing?: 'pause' | 'step', onEvent?: (event: GameEvent) => void): Game {
   const current = structuredClone(game);
   let first = true;
   while (current.phase.type !== 'result') {
@@ -489,9 +498,11 @@ export function advance(game: Game, persist: (state: Game) => void, requested?: 
       });
     }
     first = false;
-    if (phase.type === 'turn') playTurn(current, phase, action);
-    else playResponse(current, phase, seat, action);
+    const events: GameEvent[] = [];
+    if (phase.type === 'turn') playTurn(current, phase, action, events);
+    else playResponse(current, phase, seat, action, events);
     persist(current);
+    if (onEvent) events.forEach(onEvent);
   }
   return current;
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type DragEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { createGameAudio, readSoundVolume, writeSoundVolume, type SoundVolume } from './audio.ts';
 import { actionKey, advance, nextRound, SEATS, startGame, viewOf, type Game, type Standing } from './game.ts';
 import { isRed, kind, TILE_NAMES, tileName, type Action, type Meld, type Tile } from './rules.ts';
 import { TileFace } from './tile-face.tsx';
@@ -244,12 +245,32 @@ function Confirmation({ title, children, close, accept }: { title: string; child
   </dialog>;
 }
 
+function SoundSettings({ volume, change, close }: {
+  volume: SoundVolume; change: (volume: SoundVolume) => void; close: () => void;
+}) {
+  return <dialog ref={node => { if (node && !node.open) node.showModal(); }} onCancel={close} aria-labelledby="sound-title">
+    <h2 id="sound-title">音量設定</h2>
+    <div className="sound-settings">
+      {(['se', 'voice'] as const).map(channel => <label key={channel}>
+        <span>{channel === 'se' ? '効果音' : 'ボイス'}</span>
+        <input type="range" min={0} max={100} value={volume[channel]}
+          onChange={event => change({ ...volume, [channel]: event.currentTarget.valueAsNumber })} />
+        <span aria-hidden="true">{volume[channel] === 0 ? 'ミュート' : volume[channel] + '%'}</span>
+      </label>)}
+    </div>
+    <div className="actions"><button className="primary" onClick={close}>閉じる</button></div>
+  </dialog>;
+}
+
 function App() {
   const [saved, setSaved] = useState(readSave);
   const [game, setGame] = useState<Game>();
   const [final, setFinal] = useState<Standing[]>();
   const [confirm, setConfirm] = useState<Confirm>();
   const [storageError, setStorageError] = useState(false);
+  const [volume, setVolume] = useState(readSoundVolume);
+  const [audio] = useState(() => createGameAudio(volume));
+  const [soundOpen, setSoundOpen] = useState(false);
 
   const persist = useCallback((state: Game) => {
     try {
@@ -261,10 +282,10 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (confirm || game?.phase.type !== 'turn' || game.phase.seat === game.human) return;
-    const timer = window.setTimeout(() => setGame(advance(game, persist, undefined, 'step')), CPU_TURN_DELAY_MS);
+    if (confirm || soundOpen || game?.phase.type !== 'turn' || game.phase.seat === game.human) return;
+    const timer = window.setTimeout(() => setGame(advance(game, persist, undefined, 'step', audio.play)), CPU_TURN_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [confirm, game, persist]);
+  }, [audio, confirm, game, persist, soundOpen]);
 
   function clear() {
     try {
@@ -277,13 +298,17 @@ function App() {
   }
 
   function show(state: Game, initial = false, action?: Action) {
-    if (initial) persist(state);
-    setGame(advance(state, persist, action, 'pause'));
+    audio.activate();
+    if (initial) {
+      audio.stop();
+      persist(state);
+    }
+    setGame(advance(state, persist, action, 'pause', audio.play));
   }
 
   function accept() {
     if (confirm === 'new') show(startGame(), true);
-    else { clear(); setGame(undefined); }
+    else { audio.stop(); clear(); setGame(undefined); }
     setConfirm(undefined);
   }
 
@@ -291,10 +316,13 @@ function App() {
   const titles = { new: '新しい対局を開始しますか？', reset: '対局をリセットしますか？', title: 'タイトルへ戻りますか？' };
   return <>
     <header className="site-header"><Brand />
-      {game && <nav>
-        <button className="quiet" onClick={() => setConfirm('reset')}>対局をリセット</button>
-        <button className="quiet" onClick={() => setConfirm('title')}>タイトルへ戻る</button>
-      </nav>}
+      <nav>
+        <button className="quiet" onClick={() => setSoundOpen(true)}>音量設定</button>
+        {game && <>
+          <button className="quiet" onClick={() => setConfirm('reset')}>対局をリセット</button>
+          <button className="quiet" onClick={() => setConfirm('title')}>タイトルへ戻る</button>
+        </>}
+      </nav>
     </header>
     {storageError && <p className="storage-error" role="status">保存領域にアクセスできませんでした。</p>}
     {view && game ? (view.result ? <Result view={view} proceed={() => {
@@ -304,8 +332,13 @@ function App() {
         clear();
       } else show(nextRound(game), true);
     }} /> : <Table view={view} play={action => show(game, false, action)} />)
-      : final ? <Final standings={final} back={() => setFinal(undefined)} />
+      : final ? <Final standings={final} back={() => { audio.stop(); setFinal(undefined); }} />
         : <Title saved={saved} resume={() => { if (saved) show(saved); }} start={() => saved ? setConfirm('new') : show(startGame(), true)} />}
+    {soundOpen && <SoundSettings volume={volume} close={() => setSoundOpen(false)} change={next => {
+      audio.setVolume(next);
+      setVolume(next);
+      writeSoundVolume(next);
+    }} />}
     {confirm && <Confirmation title={titles[confirm]} close={() => setConfirm(undefined)} accept={accept}>
       {confirm === 'new' ? '保存済みの対局を破棄して、新しい対局を開始します。' : '進行中の対局と保存データを削除します。'}
     </Confirmation>}

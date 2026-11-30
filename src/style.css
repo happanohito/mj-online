@@ -184,6 +184,10 @@ dialog::backdrop { background: #0b1612b8; }
 dialog h2 { font-size: 1.25rem; }
 dialog p { color: var(--muted); }
 dialog .actions { justify-content: end; margin-top: 20px; }
+.sound-settings { display: grid; gap: 12px; }
+.sound-settings label { display: grid; grid-template-columns: 4rem minmax(110px, 1fr) 4.5rem; align-items: center; gap: 8px; }
+.sound-settings input { width: 100%; margin: 0; accent-color: var(--gold); }
+.sound-settings label span:last-child { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 900px) {
   .table { grid-template-columns: minmax(145px, 1fr) minmax(250px, 1.5fr) minmax(145px, 1fr); padding: 10px; }
   .seat-info { gap: 5px; padding-inline: 5px; }
