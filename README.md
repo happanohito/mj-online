@@ -41,3 +41,21 @@ MJ_BASE_PATH=/mahjong/ sh scripts/build-static.sh
 ```
 
 対局の実装方針は [要件定義](プロジェクト管理/要件定義.md)、[基本設計](プロジェクト管理/基本設計.md)、[詳細設計](プロジェクト管理/詳細設計.md) に記載している。
+
+## Tailscale Funnel で友人と対局
+
+1. ホストPCにTailscaleを入れ、Funnelを使えるようにする。[Tailscaleの公式手順](https://tailscale.com/docs/use-cases/application-testing/share-local-dev-server-with-internet)
+2. ホストPCで配布用の画面と通信中継を起動する。
+
+   ```sh
+   npm ci
+   npm run build
+   npm run start:online
+   ```
+
+3. ホストPCの別のターミナルで `tailscale funnel 4173` を実行する。ポートを変更した場合は、その番号を指定する。
+4. ホストもFunnelが表示したHTTPSのURLを開き、「オンラインの部屋を作る」を選ぶ。部屋の画面から招待URLをコピーして友人に送り、全員が揃ったら「対局を開始」を押す。ゲストはブラウザで招待URLを開いて入室する。
+
+招待URLは部屋作成から30分間使える。対局中の通信切断は60秒まで再接続を待ち、ホストがタブを閉じたときは終了する。オンライン対局中はホストPCの中継とFunnelを起動しておく。
+
+同じ中継は `npm run dev` でも動くので、開発中は同じブラウザの別タブで参加を試せる。静的な `dist/` の配信ではCPU戦が利用できる。クラウドへ移す場合は `npm run start:online` を使い、HTTPSプロキシからWebSocketを転送する。サーバーの待ち受けは `MJ_BIND_HOST` と `PORT`（または `MJ_PORT`）で設定できる。

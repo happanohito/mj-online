@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { choose, CPU_TYPES, shanten } from '../src/cpu.ts';
-import { advance, nextRound, startGame, viewOf } from '../src/game.ts';
+import { advance, advanceOnline, nextRound, onlineOptions, startGame, viewOf } from '../src/game.ts';
 import { basicPoints, countTiles, payment, score } from '../src/rules.ts';
 
 function randomFrom(seed) {
@@ -90,8 +90,10 @@ function pendingRon(triple) {
 
 test('ダブロンを復元し、放銃者が途中でトビになっても両者へ精算する', () => {
   const game = pendingRon(false);
+  const events = [];
+  const emit = event => events.push(event);
   assert(viewOf(roundTrip(game)).options.some(action => action.type === 'ron'));
-  const settled = advance(roundTrip(game), noop, { type: 'ron' });
+  const settled = advance(roundTrip(game), noop, { type: 'ron' }, undefined, emit);
   assert.deepEqual(settled, advance(game, noop, { type: 'ron' }));
   const { result } = settled.phase;
   assert.equal(result.label, 'ダブロン');
@@ -102,7 +104,8 @@ test('ダブロンを復元し、放銃者が途中でトビになっても両�
   assert(result.final);
   assert.equal(settled.sticks, 0);
   assert.equal(settled.players[3].riichi, 0);
-  assert.deepEqual(advance(roundTrip(settled), noop), settled);
+  assert.deepEqual(advance(roundTrip(settled), noop, undefined, undefined, emit), settled);
+  assert.deepEqual(events, [{ type: 'ron', seat: 0 }, { type: 'ron', seat: 1 }]);
 });
 
 test('トリプルロンは点数を動かさず途中流局になる', () => {
@@ -112,6 +115,30 @@ test('トリプルロンは点数を動かさず途中流局になる', () => {
   assert(settled.phase.result.repeat);
   assert.deepEqual(settled.points, game.points);
   assert.equal(settled.sticks, 2);
+});
+
+test('オンラインの鳴きは到着順と無関係に確定し、期限切れは見送る', () => {
+  const game = pendingRon(false);
+  game.cpu = [null, null, null, null];
+  assert(onlineOptions(game, 0).some(action => action.type === 'ron'));
+  assert(onlineOptions(game, 1).some(action => action.type === 'ron'));
+  const pending = advanceOnline(game, { seat: 1, key: 'ron' }).game;
+  assert.equal(pending.phase.type, 'claim');
+  assert.deepEqual(onlineOptions(pending, 1), []);
+  const result = advanceOnline(pending, { seat: 0, key: 'ron' }).game.phase.result;
+  assert.equal(result.label, 'ダブロン');
+  assert.deepEqual(result.winners.map(winner => winner.seat), [0, 1]);
+  assert.deepEqual(advanceOnline(pending, 'timeout').game.phase.result.winners.map(winner => winner.seat), [1]);
+});
+
+test('オンラインで打牌時間を過ぎると合法な牌を捨てる', () => {
+  const game = startGame(randomFrom(14), [0, 1, 2, 3]);
+  const { seat } = game.phase;
+  const legal = onlineOptions(game, seat).filter(action => action.type === 'discard');
+  const { events, game: next } = advanceOnline(game, 'timeout');
+  assert.deepEqual(events[0], { type: 'discard', seat });
+  assert(legal.some(action => action.tile === next.players[seat].river[0].tile));
+  assert.equal(game.players[seat].river.length, 0);
 });
 
 function addedKan(robbed) {
@@ -132,23 +159,28 @@ function addedKan(robbed) {
 }
 
 test('搶槓を優先し、成立した加槓の槓ドラは嶺上ツモの打牌で公開する', () => {
+  const events = [];
+  const emit = event => events.push(event);
   const robbery = addedKan(true);
-  const robbed = advance(robbery.game, noop, robbery.action);
+  const robbed = advance(robbery.game, noop, robbery.action, undefined, emit);
   assert.equal(robbed.players[0].melds[0].type, 'pon');
   const { win } = robbed.phase.result.winners[0];
   assert(win.yaku.some(yaku => yaku.name === '搶槓'));
   assert(win.yaku.some(yaku => yaku.name === '一発'));
 
   const kan = addedKan(false);
-  const completed = advance(kan.game, noop, kan.action);
+  const completed = advance(kan.game, noop, kan.action, undefined, emit);
   assert.equal(completed.players[0].melds[0].type, 'kakan');
   assert.equal(completed.phase.rinshan, true);
   assert.equal(viewOf(completed).indicators.length, 1);
-  const won = advance(completed, noop, { type: 'tsumo' }).phase.result.winners[0].win;
+  const won = advance(completed, noop, { type: 'tsumo' }, undefined, emit).phase.result.winners[0].win;
   assert(won.yaku.some(yaku => yaku.name === '嶺上開花'));
   assert.equal(won.dora.find(dora => dora.name === '槓ドラ').count, 0);
-  const discarded = advance(completed, noop, { type: 'discard', tile: completed.phase.drawn });
+  const discarded = advance(completed, noop, { type: 'discard', tile: completed.phase.drawn }, 'pause', emit);
   assert.equal(viewOf(discarded).indicators.length, 2);
+  assert.deepEqual(events, [
+    { type: 'ron', seat: 1 }, { type: 'kan', seat: 0 }, { type: 'tsumo', seat: 0 }, { type: 'discard', seat: 0 },
+  ]);
 });
 
 function cpuInput(game) {

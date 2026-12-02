@@ -24,6 +24,8 @@ interface Player {
 }
 
 type Turn = { type: 'turn'; seat: Seat; drawn?: Tile; rinshan?: boolean; skippedTsumo?: boolean; forbidden?: number[] };
+export type GameEvent = { type: 'discard' | 'chi' | 'pon' | 'kan' | 'riichi' | 'ron' | 'tsumo'; seat: Seat };
+
 type Claim = {
   type: 'claim';
   from: Seat;
@@ -72,9 +74,9 @@ export interface Game {
 export const indicatorsOf = (game: Game) => game.dead.slice(4, 4 + 2 * game.indicators).filter((_, i) => i % 2 === 0);
 const uraOf = (game: Game) => game.dead.slice(4, 4 + 2 * game.indicators).filter((_, i) => i % 2 === 1);
 
-export function startGame(random = Math.random): Game {
+export function startGame(random = Math.random, humans: readonly Seat[] = [HUMAN]): Game {
   const firstDealer = Math.floor(random() * 4);
-  const cpu = SEATS.map(seat => seat === HUMAN ? null : CPU_TYPES[Math.floor(random() * CPU_TYPES.length)]);
+  const cpu = SEATS.map(seat => humans.includes(seat) ? null : CPU_TYPES[Math.floor(random() * CPU_TYPES.length)]);
   const points = SEATS.map(() => 25000);
   return deal({ version: 1, human: HUMAN, firstDealer, cpu, points, dealer: firstDealer, round: 1, honba: 0, sticks: 0 }, random);
 }
@@ -258,12 +260,13 @@ function kanDraw(game: Game, seat: Seat, immediate: boolean) {
   draw(game, seat, true);
 }
 
-function playTurn(game: Game, phase: Turn, action: Action) {
+function playTurn(game: Game, phase: Turn, action: Action, events: GameEvent[]) {
   const { seat, drawn } = phase;
   const player = game.players[seat];
   switch (action.type) {
     case 'tsumo':
       settleWins(game, [{ seat, win: winFor(game, seat, drawn!, true)!, ura: player.riichi ? uraOf(game) : [] }]);
+      events.push({ type: 'tsumo', seat });
       break;
     case 'pass':
       phase.skippedTsumo = true;
@@ -275,6 +278,7 @@ function playTurn(game: Game, phase: Turn, action: Action) {
       player.hand = remove(player.hand, action.tiles);
       player.melds.push({ type: 'ankan', tiles: action.tiles });
       kanDraw(game, seat, true);
+      events.push({ type: 'kan', seat });
       break;
     case 'kakan':
       revealDelayed(game);
@@ -289,12 +293,13 @@ function playTurn(game: Game, phase: Turn, action: Action) {
       revealDelayed(game);
       const riichi = action.type === 'riichi' ? (player.draws === 1 && !game.interrupted ? 2 : 1) : undefined;
       beginClaim(game, seat, action.tile, 'discard', riichi, !game.wall.length && !phase.rinshan);
+      events.push({ type: 'discard', seat });
       break;
     }
   }
 }
 
-function playResponse(game: Game, phase: Claim, seat: Seat, action: Action) {
+function playResponse(game: Game, phase: Claim, seat: Seat, action: Action, events: GameEvent[]) {
   const player = game.players[seat];
   if (action.type !== 'ron' && waits(player.hand, player.melds).includes(kind(phase.tile))) {
     if (player.riichi) player.riichiFuriten = true;
@@ -311,6 +316,7 @@ function playResponse(game: Game, phase: Claim, seat: Seat, action: Action) {
   if (winners.length) {
     settleWins(game, winners.map(other => ({ seat: other, from: phase.from, win: winFor(game, other, phase.tile, false)!,
       ura: game.players[other].riichi ? uraOf(game) : [] })));
+    for (const winner of winners) events.push({ type: 'ron', seat: winner });
     return;
   }
   const from = game.players[phase.from];
@@ -320,6 +326,7 @@ function playResponse(game: Game, phase: Claim, seat: Seat, action: Action) {
     meld.type = 'kakan';
     from.hand = remove(from.hand, [phase.tile]);
     kanDraw(game, phase.from, false);
+    events.push({ type: 'kan', seat: phase.from });
     return;
   }
   if (phase.riichi) {
@@ -328,6 +335,7 @@ function playResponse(game: Game, phase: Claim, seat: Seat, action: Action) {
     from.riichi = phase.riichi;
     from.ippatsu = true;
     from.river.at(-1)!.riichi = true;
+    events.push({ type: 'riichi', seat: phase.from });
   }
   if (game.players.every(item => item.riichi)) {
     abort(game, '四家立直');
@@ -343,6 +351,7 @@ function playResponse(game: Game, phase: Claim, seat: Seat, action: Action) {
     const call = phase.responses[caller]!;
     if (call.type === 'chi' || call.type === 'pon' || call.type === 'kan') {
       callDiscard(game, phase, caller, call.type, call.tiles);
+      events.push({ type: call.type, seat: caller });
     }
     return;
   }
@@ -457,8 +466,22 @@ function abort(game: Game, label: string) {
   finish(game, { kind: 'abort', label, winners: [], tenpai: [], nagashi: [], transfers: [], repeat: true });
 }
 
+function cpuAction(game: Game, seat: Seat, options: Action[]) {
+  const { phase } = game;
+  return choose({
+    type: game.cpu[seat]!, seat, hand: game.players[seat].hand, options, indicators: indicatorsOf(game),
+    seats: game.players.map((player, i) => ({
+      river: player.river.map(entry => entry.tile), melds: player.melds, riichi: player.riichi, points: game.points[i],
+    })),
+    call: phase.type === 'claim' ? { tile: phase.tile, from: phase.from } : undefined,
+    afterCall: phase.type === 'turn' && phase.drawn === undefined,
+    dealer: seat === game.dealer, wind: windOf(game.dealer, seat),
+    round: game.round, honba: game.honba, remaining: game.wall.length,
+  });
+}
+
 export function advance(game: Game, persist: (state: Game) => void, requested?: Action,
-  cpuPacing?: 'pause' | 'step'): Game {
+  cpuPacing?: 'pause' | 'step', onEvent?: (event: GameEvent) => void): Game {
   const current = structuredClone(game);
   let first = true;
   while (current.phase.type !== 'result') {
@@ -477,28 +500,55 @@ export function advance(game: Game, persist: (state: Game) => void, requested?: 
       } else if (phase.type === 'claim' && options.length === 1) action = options[0];
       else break;
     } else {
-      action = choose({
-        type: current.cpu[seat]!, seat, hand: current.players[seat].hand, options, indicators: indicatorsOf(current),
-        seats: current.players.map((player, i) => ({
-          river: player.river.map(entry => entry.tile), melds: player.melds, riichi: player.riichi, points: current.points[i],
-        })),
-        call: phase.type === 'claim' ? { tile: phase.tile, from: phase.from } : undefined,
-        afterCall: phase.type === 'turn' && phase.drawn === undefined,
-        dealer: seat === current.dealer, wind: windOf(current.dealer, seat),
-        round: current.round, honba: current.honba, remaining: current.wall.length,
-      });
+      action = cpuAction(current, seat, options);
     }
     first = false;
-    if (phase.type === 'turn') playTurn(current, phase, action);
-    else playResponse(current, phase, seat, action);
+    const events: GameEvent[] = [];
+    if (phase.type === 'turn') playTurn(current, phase, action, events);
+    else playResponse(current, phase, seat, action, events);
     persist(current);
+    if (onEvent) events.forEach(onEvent);
   }
   return current;
 }
 
-export function viewOf(game: Game) {
-  const { phase, human } = game;
-  const myTurn = actor(game) === human;
+export function onlineOptions(game: Game, seat: Seat): Action[] {
+  if (game.cpu[seat] !== null) return [];
+  const options = optionsFor(game, seat);
+  return game.phase.type === 'claim' && options.length < 2 ? [] : options;
+}
+
+export function advanceOnline(game: Game, input?: { seat: Seat; key: string } | 'timeout' | 'cpu') {
+  const current = structuredClone(game);
+  const events: GameEvent[] = [];
+  const phase = current.phase;
+  if (phase.type === 'turn') {
+    const options = optionsFor(current, phase.seat);
+    const isCpu = current.cpu[phase.seat] !== null;
+    const action = input === 'cpu' && isCpu ? cpuAction(current, phase.seat, options)
+      : input === 'timeout' && !isCpu ? options.find(option => option.type === 'discard')
+      : typeof input === 'object' && input.seat === phase.seat && !isCpu
+        ? options.find(option => actionKey(option) === input.key) : undefined;
+    if (action) playTurn(current, phase, action, events);
+  }
+  const claim = current.phase;
+  if (claim.type === 'claim') {
+    for (const seat of orderedFrom(claim.from).slice(1)) {
+      const options = claimOptions(current, claim, seat);
+      if (!options.length) continue;
+      const action = options.length === 1 || input === 'timeout' && phase.type === 'claim'
+        ? options.at(-1)
+        : current.cpu[seat] !== null ? cpuAction(current, seat, options)
+          : phase === claim && typeof input === 'object' && input.seat === seat
+            ? options.find(option => actionKey(option) === input.key) : undefined;
+      if (action) playResponse(current, claim, seat, action, events);
+    }
+  }
+  return { game: current, events };
+}
+
+export function viewOf(game: Game, human = game.human, online = false) {
+  const { phase } = game;
   return {
     round: game.round, honba: game.honba, sticks: game.sticks, dealer: game.dealer,
     turn: phase.type === 'turn' ? phase.seat : undefined,
@@ -510,7 +560,7 @@ export function viewOf(game: Game) {
     hand: game.players[human].hand,
     drawn: phase.type === 'turn' && phase.seat === human ? phase.drawn : undefined,
     claim: phase.type === 'claim' ? { from: phase.from, tile: phase.tile, mode: phase.mode } : undefined,
-    options: myTurn ? optionsFor(game, human) : [],
+    options: online ? onlineOptions(game, human) : actor(game) === human ? optionsFor(game, human) : [],
     result: phase.type === 'result' ? phase.result : undefined,
   };
 }

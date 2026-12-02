@@ -53,6 +53,14 @@ nav { display: flex; gap: 8px; }
 .lobby-actions { display: grid; width: min(300px, 90%); gap: 12px; }
 .lobby-actions button { min-height: 48px; }
 .lobby-actions small { margin-left: 8px; }
+
+.online-room { display: grid; gap: 12px; }
+.online-room h1, .online-room p { margin: 0; }
+.room-seats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 28px; margin: 4px 0; padding-inline-start: 1.6em; }
+.invite-field, .room-timers label { display: grid; gap: 5px; min-width: 0; }
+.online-room input { width: 100%; padding: 8px; border: 1px solid currentColor; border-radius: 5px; font: inherit; }
+.room-timers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.online-status { display: flex; justify-content: center; align-items: center; gap: 12px; min-height: 34px; text-align: center; }
 .game { padding: 14px clamp(10px, 3vw, 40px) 17px; }
 .table {
   display: grid;
@@ -184,6 +192,10 @@ dialog::backdrop { background: #0b1612b8; }
 dialog h2 { font-size: 1.25rem; }
 dialog p { color: var(--muted); }
 dialog .actions { justify-content: end; margin-top: 20px; }
+.sound-settings { display: grid; gap: 12px; }
+.sound-settings label { display: grid; grid-template-columns: 4rem minmax(110px, 1fr) 4.5rem; align-items: center; gap: 8px; }
+.sound-settings input { width: 100%; margin: 0; accent-color: var(--gold); }
+.sound-settings label span:last-child { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 900px) {
   .table { grid-template-columns: minmax(145px, 1fr) minmax(250px, 1.5fr) minmax(145px, 1fr); padding: 10px; }
   .seat-info { gap: 5px; padding-inline: 5px; }
