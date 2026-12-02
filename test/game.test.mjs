@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { choose, CPU_TYPES, shanten } from '../src/cpu.ts';
-import { advance, nextRound, startGame, viewOf } from '../src/game.ts';
+import { advance, advanceOnline, nextRound, onlineOptions, startGame, viewOf } from '../src/game.ts';
 import { basicPoints, countTiles, payment, score } from '../src/rules.ts';
 
 function randomFrom(seed) {
@@ -115,6 +115,30 @@ test('トリプルロンは点数を動かさず途中流局になる', () => {
   assert(settled.phase.result.repeat);
   assert.deepEqual(settled.points, game.points);
   assert.equal(settled.sticks, 2);
+});
+
+test('オンラインの鳴きは到着順と無関係に確定し、期限切れは見送る', () => {
+  const game = pendingRon(false);
+  game.cpu = [null, null, null, null];
+  assert(onlineOptions(game, 0).some(action => action.type === 'ron'));
+  assert(onlineOptions(game, 1).some(action => action.type === 'ron'));
+  const pending = advanceOnline(game, { seat: 1, key: 'ron' }).game;
+  assert.equal(pending.phase.type, 'claim');
+  assert.deepEqual(onlineOptions(pending, 1), []);
+  const result = advanceOnline(pending, { seat: 0, key: 'ron' }).game.phase.result;
+  assert.equal(result.label, 'ダブロン');
+  assert.deepEqual(result.winners.map(winner => winner.seat), [0, 1]);
+  assert.deepEqual(advanceOnline(pending, 'timeout').game.phase.result.winners.map(winner => winner.seat), [1]);
+});
+
+test('オンラインで打牌時間を過ぎると合法な牌を捨てる', () => {
+  const game = startGame(randomFrom(14), [0, 1, 2, 3]);
+  const { seat } = game.phase;
+  const legal = onlineOptions(game, seat).filter(action => action.type === 'discard');
+  const { events, game: next } = advanceOnline(game, 'timeout');
+  assert.deepEqual(events[0], { type: 'discard', seat });
+  assert(legal.some(action => action.tile === next.players[seat].river[0].tile));
+  assert.equal(game.players[seat].river.length, 0);
 });
 
 function addedKan(robbed) {
